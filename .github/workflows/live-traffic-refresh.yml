@@ -1,0 +1,56 @@
+# Public launcher template. Activate only after the owner approves placing
+# this file on the public repository's default branch as
+# .github/workflows/live-traffic-refresh.yml and configuring LIVE_JOB_TOKEN.
+# The engine bundle, kit and provider credentials are never committed here.
+name: Refresh Toronto live traffic
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-toronto
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      LIVE_GATEWAY: https://decibel-trail-tiles.canada-noise-map.workers.dev
+      LIVE_REGION: toronto
+      LIVE_JOB_TOKEN: ${{ secrets.LIVE_JOB_TOKEN }}
+    steps:
+      - name: Run private traffic renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${LIVE_JOB_TOKEN:-}" ]]; then
+            printf '%s\n' '::error::LIVE_JOB_TOKEN is not configured.'
+            exit 1
+          fi
+          node --input-type=module -e 'if (Number(process.versions.node.split(".")[0]) < 22) { console.error("Node.js 22 or newer is required."); process.exit(1); }'
+          runner_temp="$(realpath -- "${RUNNER_TEMP:?}")"
+          job_path="$runner_temp/private-live-renderer.mjs"
+          kit_dir="$(mktemp -d "$runner_temp/cnm-live-kit.XXXXXX")"
+          cleanup() {
+            rm -f -- "$job_path"
+            case "$kit_dir" in
+              "$runner_temp"/cnm-live-kit.*) rm -rf -- "$kit_dir" ;;
+            esac
+          }
+          trap cleanup EXIT
+          curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
+            --retry 2 --retry-delay 5 --connect-timeout 15 --max-time 60 \
+            --header "Authorization: Bearer $LIVE_JOB_TOKEN" \
+            --output "$job_path" \
+            "${LIVE_GATEWAY%/}/live/internal/bundle"
+          if ! RUNNER_TEMP="$kit_dir" node "$job_path" 2>"$kit_dir/renderer.stderr"; then
+            printf '%s\n' '::error::Private traffic renderer failed. Private diagnostics were not published.'
+            exit 1
+          fi
