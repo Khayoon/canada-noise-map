@@ -9,8 +9,8 @@ on:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
+# No checkout or GitHub API calls: the job needs no GITHUB_TOKEN scopes.
+permissions: {}
 
 concurrency:
   group: live-toronto
